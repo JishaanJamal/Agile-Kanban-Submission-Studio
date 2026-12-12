@@ -43,8 +43,25 @@ function loadInitialProject(): ProjectState {
     if (!parsed || !Array.isArray(parsed.stories) || !parsed.sprint) {
       return createDefaultProjectState();
     }
+    const isOldDefault =
+      parsed.displayName === 'Alex Rivera' &&
+      parsed.githubUsername === 'alex-rivera';
+
+    const normalizedStories = isOldDefault
+      ? parsed.stories.map((s) => ({
+          ...s,
+          assignee: s.assignee === 'alex-rivera' ? 'jamal-ahmed' : s.assignee,
+        }))
+      : parsed.stories;
+
     return {
       ...parsed,
+      displayName: isOldDefault ? 'Jamal Ahmed' : parsed.displayName,
+      githubUsername: isOldDefault ? 'jamal-ahmed' : parsed.githubUsername,
+      submittedRepoUrl: isOldDefault
+        ? parsed.submittedRepoUrl.replace('/alex-rivera/', '/jamal-ahmed/')
+        : parsed.submittedRepoUrl,
+      stories: normalizedStories,
       avatarUrl: parsed.avatarUrl || AVATAR_ASSET_PATH,
       exportedProofs: parsed.exportedProofs ?? {},
     };
@@ -456,9 +473,9 @@ export default function App() {
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Top Bar Contract (Hidden in Clean Screenshot Mode) */}
-        {!screenshotMode && (
-          <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6">
+        {/* Top Bar Contract */}
+        {!screenshotMode ? (
+          <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-8">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -484,6 +501,10 @@ export default function App() {
               </nav>
             </div>
 
+            <div className="text-sm font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              Jamal Ahmed
+            </div>
+
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
@@ -493,6 +514,12 @@ export default function App() {
                 Review & Export ({audit.earnedPoints}/{audit.totalPoints} pts)
               </button>
             </div>
+          </header>
+        ) : (
+          <header className="h-11 shrink-0 bg-white border-b border-slate-200 px-6 flex items-center justify-center">
+            <span className="text-sm font-semibold tracking-tight text-slate-900 whitespace-nowrap">
+              Jamal Ahmed
+            </span>
           </header>
         )}
 
@@ -570,6 +597,11 @@ export default function App() {
             />
           )}
         </main>
+
+        {/* Bottom Copyright Footer on Every Page */}
+        <footer className="shrink-0 bg-white border-t border-slate-200 px-6 py-2.5 text-center text-xs text-slate-500">
+          @ All rights reserved to Jamal Ahmed (jamal.ahmed2@gmail.com).
+        </footer>
       </div>
 
       {/* Story Detail & Edit Drawer */}

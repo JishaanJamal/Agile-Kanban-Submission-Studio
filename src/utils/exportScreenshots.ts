@@ -109,7 +109,8 @@ export async function exportKanbanBoardScreenshot(
   const cardGap = 12;
   const colHeaderHeight = 58;
   const boardTop = 104;
-  const bottomPad = 36;
+  const footerHeight = 40;
+  const bottomPad = 24 + footerHeight;
   const minColHeight = Math.max(
     540,
     colHeaderHeight + maxCardsInCol * (cardHeight + cardGap) + 28
@@ -171,17 +172,24 @@ export async function exportKanbanBoardScreenshot(
     58
   );
 
-  // Header Right: Owner identity
-  ctx.fillStyle = '#334155';
-  ctx.font = '500 12px "JetBrains Mono", monospace';
+  // Header Right: Owner identity (Jamal Ahmed + @username)
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '600 13px "Plus Jakarta Sans", -apple-system, sans-serif';
+  const nameLabel = 'Jamal Ahmed';
+  const nameW = ctx.measureText(nameLabel).width;
+  ctx.fillText(nameLabel, width - 28 - nameW, 35);
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 11px "JetBrains Mono", monospace';
   const ownerLabel = `@${project.githubUsername}`;
   const ownerW = ctx.measureText(ownerLabel).width;
-  ctx.fillText(ownerLabel, width - 28 - ownerW, 44);
+  ctx.fillText(ownerLabel, width - 28 - ownerW, 52);
 
   // Draw avatar in header
-  const headerAvatarX = width - 28 - ownerW - 32;
-  const headerAvatarY = 28;
-  drawCircularAvatar(ctx, avatarImg, project.displayName, headerAvatarX, headerAvatarY, 24);
+  const maxRightTextW = Math.max(nameW, ownerW);
+  const headerAvatarX = width - 28 - maxRightTextW - 36;
+  const headerAvatarY = 26;
+  drawCircularAvatar(ctx, avatarImg, project.displayName, headerAvatarX, headerAvatarY, 28);
 
   // 5 Columns Grid
   const marginX = 28;
@@ -243,6 +251,26 @@ export async function exportKanbanBoardScreenshot(
       cursorY += cardHeight + cardGap;
     });
   });
+
+  // Bottom Copyright Footer
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, height - footerHeight, width, footerHeight);
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, height - footerHeight);
+  ctx.lineTo(width, height - footerHeight);
+  ctx.stroke();
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '400 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    '@ All rights reserved to Jamal Ahmed (jamal.ahmed2@gmail.com).',
+    width / 2,
+    height - 15
+  );
+  ctx.textAlign = 'left';
 
   return triggerDownload(canvas, baseName, format);
 }
@@ -460,7 +488,8 @@ export async function exportBurndownScreenshot(
 ): Promise<string> {
   const scale = 2;
   const width = 1280;
-  const height = 760;
+  const footerHeight = 40;
+  const height = 760 + footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -499,6 +528,13 @@ export async function exportBurndownScreenshot(
     40,
     64
   );
+
+  // Header Right: Jamal Ahmed
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '600 14px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('Jamal Ahmed', width - 40, 48);
+  ctx.textAlign = 'left';
 
   // KPI Strip
   const kpiY = 112;
@@ -712,6 +748,26 @@ export async function exportBurndownScreenshot(
     });
     ctx.textAlign = 'left';
   }
+
+  // Bottom Copyright Footer
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, height - footerHeight, width, footerHeight);
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, height - footerHeight);
+  ctx.lineTo(width, height - footerHeight);
+  ctx.stroke();
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '400 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    '@ All rights reserved to Jamal Ahmed (jamal.ahmed2@gmail.com).',
+    width / 2,
+    height - 15
+  );
+  ctx.textAlign = 'left';
 
   return triggerDownload(canvas, '09-burndown-chart', format);
 }

@@ -109,14 +109,14 @@ Then [the outcome of action is observed]
 `;
 
 const DEFAULT_SPRINT_TITLE = 'Sprint 1: Core Counter Service';
-const DEFAULT_USERNAME = 'alex-rivera';
+const DEFAULT_USERNAME = 'jamal-ahmed';
 const DEFAULT_REPO = 'agile-final-project';
 
 export function createDefaultProjectState(): ProjectState {
   return {
     repoName: DEFAULT_REPO,
     githubUsername: DEFAULT_USERNAME,
-    displayName: 'Alex Rivera',
+    displayName: 'Jamal Ahmed',
     avatarUrl: AVATAR_ASSET_PATH,
     sprint: {
       title: DEFAULT_SPRINT_TITLE,
