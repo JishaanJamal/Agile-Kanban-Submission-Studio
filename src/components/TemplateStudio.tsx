@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -6,6 +6,9 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  FolderGit2,
+  Globe,
+  Loader2,
   RotateCcw,
   Terminal,
   XCircle,
@@ -20,6 +23,35 @@ interface TemplateStudioProps {
   onUpdateRepoUrl: (url: string) => void;
 }
 
+interface LiveGithubAuditState {
+  status: 'idle' | 'loading' | 'success' | 'error';
+  checkedUrl?: string;
+  repoPublic?: boolean;
+  fileFound?: boolean;
+  hasAsAINeedSoThat?: boolean;
+  hasGivenWhenThen?: boolean;
+  remoteContentPreview?: string;
+  errorMessage?: string;
+}
+
+function parseGithubOwnerRepo(url: string): {
+  owner: string;
+  repo: string;
+  branch: string;
+} | null {
+  const match = url
+    .trim()
+    .match(
+      /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(?:blob|tree)\/([^/]+))?(?:\/.*)?$/i
+    );
+  if (!match) return null;
+  return {
+    owner: match[1],
+    repo: match[2],
+    branch: match[3] || 'main',
+  };
+}
+
 export const TemplateStudio: React.FC<TemplateStudioProps> = ({
   project,
   onUpdateTemplate,
@@ -28,11 +60,37 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedGit, setCopiedGit] = useState(false);
+  const [liveAudit, setLiveAudit] = useState<LiveGithubAuditState>({
+    status: 'idle',
+  });
 
   const validation = validateUserStoryTemplate(
     project.userStoryTemplate,
     project.submittedRepoUrl
   );
+
+  const parsedRepo = useMemo(
+    () => parseGithubOwnerRepo(project.submittedRepoUrl),
+    [project.submittedRepoUrl]
+  );
+
+  const canonicalFileUrl = useMemo(() => {
+    const owner = parsedRepo?.owner || project.githubUsername;
+    const repo = parsedRepo?.repo || project.repoName || 'agile-final-project';
+    const branch = parsedRepo?.branch || 'main';
+    return `https://github.com/${owner}/${repo}/blob/${branch}/.github/ISSUE_TEMPLATE/user-story.md`;
+  }, [parsedRepo, project.githubUsername, project.repoName]);
+
+  const githubWebCreateUrl = useMemo(() => {
+    const owner = parsedRepo?.owner || project.githubUsername;
+    const repo = parsedRepo?.repo || project.repoName || 'agile-final-project';
+    const branch = parsedRepo?.branch || 'main';
+    return `https://github.com/${owner}/${repo}/new/${branch}?filename=.github/ISSUE_TEMPLATE/user-story.md`;
+  }, [parsedRepo, project.githubUsername, project.repoName]);
+
+  const isExactRepoName =
+    (parsedRepo?.repo || project.repoName).toLowerCase() ===
+    'agile-final-project';
 
   const pointsEarned =
     (validation.hasValidGithubUrl && validation.hasTemplatePath ? 1 : 0) +
@@ -40,9 +98,11 @@ export const TemplateStudio: React.FC<TemplateStudioProps> = ({
     (validation.hasGherkinFormat ? 2 : 0);
 
   const gitCommands = `mkdir -p .github/ISSUE_TEMPLATE
-# Save the downloaded user-story.md into .github/ISSUE_TEMPLATE/user-story.md
+cat << 'EOF' > .github/ISSUE_TEMPLATE/user-story.md
+${project.userStoryTemplate.trim()}
+EOF
 git add .github/ISSUE_TEMPLATE/user-story.md
-git commit -m "Add Agile user story issue template with Gherkin criteria"
+git commit -m "Add .github/ISSUE_TEMPLATE/user-story.md with Gherkin acceptance criteria"
 git push origin main`;
 
   const copyText = async (
@@ -54,7 +114,7 @@ git push origin main`;
       setter(true);
       setTimeout(() => setter(false), 1800);
     } catch {
-      // Fallback ignored if clipboard blocked
+      // Clipboard blocked
     }
   };
 
@@ -73,9 +133,100 @@ git push origin main`;
   };
 
   const handleUseCanonicalUrl = () => {
-    onUpdateRepoUrl(
-      `https://github.com/${project.githubUsername}/${project.repoName}/blob/main/.github/ISSUE_TEMPLATE/user-story.md`
-    );
+    onUpdateRepoUrl(canonicalFileUrl);
+  };
+
+  const handleVerifyLiveGithub = async () => {
+    const parsed = parseGithubOwnerRepo(project.submittedRepoUrl);
+    if (!parsed) {
+      setLiveAudit({
+        status: 'error',
+        errorMessage:
+          'Enter a valid public GitHub URL (e.g. https://github.com/your-username/agile-final-project/blob/main/.github/ISSUE_TEMPLATE/user-story.md).',
+      });
+      return;
+    }
+
+    setLiveAudit({ status: 'loading', checkedUrl: project.submittedRepoUrl });
+
+    try {
+      // 1. Check public repository exists
+      const repoRes = await fetch(
+        `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`
+      );
+      if (!repoRes.ok) {
+        setLiveAudit({
+          status: 'error',
+          checkedUrl: project.submittedRepoUrl,
+          repoPublic: false,
+          fileFound: false,
+          errorMessage:
+            repoRes.status === 404
+              ? `Repository "${parsed.owner}/${parsed.repo}" was not found or is Private. Make sure it is set to Public on GitHub.`
+              : `GitHub returned HTTP ${repoRes.status} while checking the repository.`,
+        });
+        return;
+      }
+
+      const repoJson = (await repoRes.json()) as { default_branch?: string };
+      const defaultBranch = repoJson.default_branch || parsed.branch || 'main';
+
+      // 2. Check .github/ISSUE_TEMPLATE/user-story.md exists in the live repo
+      const fileRes = await fetch(
+        `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/contents/.github/ISSUE_TEMPLATE/user-story.md?ref=${encodeURIComponent(defaultBranch)}`
+      );
+
+      if (!fileRes.ok) {
+        setLiveAudit({
+          status: 'error',
+          checkedUrl: project.submittedRepoUrl,
+          repoPublic: true,
+          fileFound: false,
+          errorMessage: `Public repo "${parsed.owner}/${parsed.repo}" was found, but ".github/ISSUE_TEMPLATE/user-story.md" does not exist on branch "${defaultBranch}". Use the "Create File on GitHub" button below to add it.`,
+        });
+        return;
+      }
+
+      const fileJson = (await fileRes.json()) as {
+        content?: string;
+        html_url?: string;
+      };
+      const decoded = fileJson.content
+        ? atob(fileJson.content.replace(/\n/g, ''))
+        : '';
+
+      const hasAsAINeedSoThat =
+        /\bas\s+a\b/i.test(decoded) &&
+        /\bi\s+need\b/i.test(decoded) &&
+        /\bso\s+that\b/i.test(decoded);
+
+      const hasGivenWhenThen =
+        /\bgiven\b/i.test(decoded) &&
+        /\bwhen\b/i.test(decoded) &&
+        /\bthen\b/i.test(decoded);
+
+      // Update submitted URL to exact verified blob URL if user pasted root repo
+      if (fileJson.html_url) {
+        onUpdateRepoUrl(fileJson.html_url);
+      }
+
+      setLiveAudit({
+        status: 'success',
+        checkedUrl: fileJson.html_url || canonicalFileUrl,
+        repoPublic: true,
+        fileFound: true,
+        hasAsAINeedSoThat,
+        hasGivenWhenThen,
+        remoteContentPreview: decoded,
+      });
+    } catch {
+      setLiveAudit({
+        status: 'error',
+        checkedUrl: project.submittedRepoUrl,
+        errorMessage:
+          'Unable to reach GitHub API from this browser session. Verify manually by opening the direct link in an incognito window.',
+      });
+    }
   };
 
   return (
@@ -85,14 +236,19 @@ git push origin main`;
         <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-              Task 3: User Story Issue Template
+              Task 3: Public GitHub User Story Template
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-              Configure and verify your{' '}
-              <span className="font-mono text-xs text-slate-800">
+              Ensure your public{' '}
+              <span className="font-mono text-xs text-slate-900 font-semibold">
+                agile-final-project
+              </span>{' '}
+              repository contains{' '}
+              <span className="font-mono text-xs text-slate-900 font-semibold">
                 .github/ISSUE_TEMPLATE/user-story.md
               </span>{' '}
-              file and public GitHub repository URL before submission.
+              with &ldquo;As a / I need / So that&rdquo; and Gherkin
+              &ldquo;Given / When / Then&rdquo; Acceptance Criteria.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -124,32 +280,51 @@ git push origin main`;
           </div>
         </div>
 
-        {/* Repository URL Input & Checker */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        {/* Repository URL Input & Live GitHub Verifier */}
+        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label
               htmlFor="repo-url-input"
               className="text-sm font-semibold text-slate-900"
             >
-              Public GitHub Template URL (Submit for Task 3)
+              Direct Public GitHub URL to user-story.md (Submit This Exact Link for Task 3)
             </label>
             <button
               type="button"
               onClick={handleUseCanonicalUrl}
               className="text-xs font-medium text-blue-700 hover:underline"
             >
-              Auto-fill from profile (@{project.githubUsername}/{project.repoName})
+              Format as direct file URL
             </button>
           </div>
+
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
             <input
               id="repo-url-input"
               type="url"
               value={project.submittedRepoUrl}
               onChange={(e) => onUpdateRepoUrl(e.target.value)}
-              placeholder="https://github.com/username/agile-final-project/blob/main/.github/ISSUE_TEMPLATE/user-story.md"
+              placeholder="https://github.com/your-username/agile-final-project/blob/main/.github/ISSUE_TEMPLATE/user-story.md"
               className="flex-1 min-w-0 px-3 py-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
+            <button
+              type="button"
+              onClick={handleVerifyLiveGithub}
+              disabled={liveAudit.status === 'loading'}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              {liveAudit.status === 'loading' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Checking GitHub...
+                </>
+              ) : (
+                <>
+                  <Globe className="w-3.5 h-3.5" />
+                  Verify Live on GitHub
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => copyText(project.submittedRepoUrl, setCopiedUrl)}
@@ -167,21 +342,10 @@ git push origin main`;
                 </>
               )}
             </button>
-            <a
-              href={
-                validation.hasValidGithubUrl
-                  ? project.submittedRepoUrl
-                  : 'https://github.com'
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open
-            </a>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+
+          {/* Static URL Format Checks */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <span
               className={
                 validation.hasValidGithubUrl
@@ -198,27 +362,123 @@ git push origin main`;
             </span>
             <span
               className={
+                isExactRepoName
+                  ? 'text-emerald-700 font-medium'
+                  : 'text-amber-700 font-medium'
+              }
+            >
+              {isExactRepoName
+                ? 'Repository named agile-final-project'
+                : 'Repository should be named agile-final-project'}
+            </span>
+            <span className="text-slate-300" aria-hidden="true">
+              ·
+            </span>
+            <span
+              className={
                 validation.hasTemplatePath
                   ? 'text-emerald-700 font-medium'
                   : 'text-red-700 font-medium'
               }
             >
               {validation.hasTemplatePath
-                ? 'Contains .github/ISSUE_TEMPLATE/user-story.md'
-                : 'URL must end with .github/ISSUE_TEMPLATE/user-story.md'}
+                ? 'Direct link to .github/ISSUE_TEMPLATE/user-story.md'
+                : 'Link directly to .github/ISSUE_TEMPLATE/user-story.md (not just repo root)'}
             </span>
+          </div>
+
+          {/* Live GitHub Audit Result Banner */}
+          {liveAudit.status === 'error' && (
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-900 space-y-2">
+              <div className="flex items-start gap-2">
+                <XCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                <p className="leading-relaxed font-medium">
+                  {liveAudit.errorMessage}
+                </p>
+              </div>
+              <div className="pl-6 flex flex-wrap items-center gap-3">
+                <a
+                  href={githubWebCreateUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded hover:bg-blue-800"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Create .github/ISSUE_TEMPLATE/user-story.md on GitHub
+                </a>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(project.userStoryTemplate, setCopiedTemplate)
+                  }
+                  className="text-xs font-medium text-red-900 underline"
+                >
+                  Copy template contents first
+                </button>
+              </div>
+            </div>
+          )}
+
+          {liveAudit.status === 'success' && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-950 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Live GitHub File Verified Publicly Accessible
+              </div>
+              <div className="pl-6 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>
+                  Path:{' '}
+                  <strong className="font-mono">
+                    .github/ISSUE_TEMPLATE/user-story.md
+                  </strong>
+                </span>
+                <span>
+                  As a / I need / So that:{' '}
+                  <strong>
+                    {liveAudit.hasAsAINeedSoThat ? 'Present' : 'Missing'}
+                  </strong>
+                </span>
+                <span>
+                  Gherkin Given / When / Then:{' '}
+                  <strong>
+                    {liveAudit.hasGivenWhenThen ? 'Present' : 'Missing'}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Direct 1-Click GitHub Browser Creation Shortcut */}
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="flex items-center gap-2">
+              <FolderGit2 className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>
+                Need to create the folder and file on GitHub? Click to open the
+                exact file path in GitHub&apos;s web editor, paste the template,
+                and commit.
+              </span>
+            </div>
+            <a
+              href={githubWebCreateUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Create File on GitHub
+            </a>
           </div>
         </section>
 
-        {/* Two-column Editor + Live Rubric Audit */}
+        {/* Two-column Editor + Live Rubric Audit & Auditable Preview */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Markdown Editor */}
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
               <div className="flex items-center gap-2 min-w-0">
                 <FileCode2 className="w-4 h-4 text-slate-500 shrink-0" />
-                <span className="font-mono text-xs font-medium text-slate-800 truncate">
-                  .github/ISSUE_TEMPLATE/user-story.md
+                <span className="font-mono text-xs font-semibold text-slate-800 truncate">
+                  {parsedRepo?.repo || project.repoName} / .github / ISSUE_TEMPLATE / user-story.md
                 </span>
               </div>
               <button
@@ -272,7 +532,8 @@ git push origin main`;
                       </span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      Public GitHub repo contains{' '}
+                      Public repo <span className="font-mono">agile-final-project</span>{' '}
+                      with direct URL to{' '}
                       <span className="font-mono">
                         .github/ISSUE_TEMPLATE/user-story.md
                       </span>
@@ -304,8 +565,8 @@ git push origin main`;
                       <span
                         className={
                           validation.hasAsA
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         As a: {validation.hasAsA ? 'OK' : 'Missing'}
@@ -314,8 +575,8 @@ git push origin main`;
                       <span
                         className={
                           validation.hasINeed
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         I need: {validation.hasINeed ? 'OK' : 'Missing'}
@@ -324,8 +585,8 @@ git push origin main`;
                       <span
                         className={
                           validation.hasSoThat
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         So that: {validation.hasSoThat ? 'OK' : 'Missing'}
@@ -351,14 +612,14 @@ git push origin main`;
                     </div>
                     <p className="mt-0.5 text-xs text-slate-600">
                       Requires &ldquo;Given [context], When [action], Then
-                      [outcome].&rdquo;
+                      [outcome]&rdquo; together in the Acceptance Criteria section.
                     </p>
                     <div className="mt-1.5 flex items-center gap-2 text-[11px] font-mono">
                       <span
                         className={
                           validation.hasGiven
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         Given: {validation.hasGiven ? 'OK' : 'Missing'}
@@ -367,8 +628,8 @@ git push origin main`;
                       <span
                         className={
                           validation.hasWhen
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         When: {validation.hasWhen ? 'OK' : 'Missing'}
@@ -377,8 +638,8 @@ git push origin main`;
                       <span
                         className={
                           validation.hasThen
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-red-700 font-semibold'
                         }
                       >
                         Then: {validation.hasThen ? 'OK' : 'Missing'}
@@ -389,13 +650,13 @@ git push origin main`;
               </ul>
             </section>
 
-            {/* Quick Git Push Reference */}
+            {/* Exact One-Shot Git CLI Commands */}
             <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
               <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
                 <div className="flex items-center gap-2">
                   <Terminal className="w-3.5 h-3.5 text-slate-500" />
                   <h3 className="text-xs font-semibold text-slate-900">
-                    Push to GitHub ({project.repoName})
+                    Push Directly via Git CLI
                   </h3>
                 </div>
                 <button

@@ -296,6 +296,7 @@ export default function App() {
     lens: TaskLens | undefined,
     format: ExportFormat
   ) => {
+    setSelectedStory(null);
     try {
       const filename =
         taskNumber === 9
@@ -309,7 +310,7 @@ export default function App() {
       recordExport(taskNumber, filename, format);
       showToast(`Downloaded ${filename}`);
     } catch {
-      showToast('Export failed — try Clean View for manual capture');
+      showToast('Export failed — try Full Board View for manual capture');
     }
   };
 
@@ -529,7 +530,10 @@ export default function App() {
             <KanbanBoard
               project={project}
               activeLens={activeLens}
-              onChangeLens={setActiveLens}
+              onChangeLens={(lens) => {
+                setSelectedStory(null);
+                setActiveLens(lens);
+              }}
               onSelectStory={setSelectedStory}
               onCreateStory={handleCreateStory}
               onMoveStory={handleMoveStory}
@@ -538,7 +542,10 @@ export default function App() {
               onAssignAllToUser={handleAssignAllToUser}
               onAssignAllToSprint={handleAssignAllToSprint}
               screenshotMode={screenshotMode}
-              onToggleScreenshotMode={() => setScreenshotMode((v) => !v)}
+              onToggleScreenshotMode={() => {
+                setSelectedStory(null);
+                setScreenshotMode((v) => !v);
+              }}
             />
           )}
 
